@@ -359,99 +359,137 @@ namespace MusicBeePlugin
 
             try
             {
-                string sql = @"WITH BASE_HISTORY AS (
-                                   SELECT
-                                       h.ID, h.TIME, h.PLAY_HEAD, h.EVENT_TYPE, h.PLAYER_STATE,
-                                       ((100.0 + h.SPEED) / 100.0) AS SPEED_MULT,
-                                       ((100.0 + h.SAMPLE_RATE) / 100.0) AS SAMPLE_RATE_MULT,
-                                       tr.TITLE_ID, tr.ARTIST_ID, tr.ALBUM_ID, tr.LENGTH, tr.URL_ID,
-                                       LAG(tr.TITLE_ID) OVER (ORDER BY h.ID) AS PREV_TITLE_ID,
-                                       LAG(tr.ARTIST_ID) OVER (ORDER BY h.ID) AS PREV_ARTIST_ID,
-                                       LAG(tr.ALBUM_ID) OVER (ORDER BY h.ID) AS PREV_ALBUM_ID,
-                                       LAG(h.EVENT_TYPE) OVER (ORDER BY h.ID) AS PREV_EVENT_TYPE,
-                                       LAG(h.PLAY_HEAD) OVER (ORDER BY h.ID) AS PREV_PLAY_HEAD,
-                                       LAG(h.TIME) OVER (ORDER BY h.ID) AS PREV_TIME
-                                   FROM HISTORY h
-                                   LEFT JOIN TRACKS tr ON tr.ID = h.TRACK_ID
-                                   WHERE h.EVENT_TYPE <> 16
-                                     AND (h.EVENT_TYPE IN (0, 1, 2, 17, 48) OR h.PLAYER_STATE = 3)
-                                     AND h.TIME > @MinTime
-                               ),
-                               SESSIONS AS (
-                                   SELECT *,
-                                       SUM(CASE
-                                           WHEN PREV_EVENT_TYPE IS NULL THEN 1
-                                           WHEN EVENT_TYPE = 1 THEN 1
-                                           WHEN PREV_TITLE_ID IS NOT NULL AND TITLE_ID IS NOT NULL AND (
-                                                TITLE_ID  IS NOT PREV_TITLE_ID OR
-                                                ARTIST_ID IS NOT PREV_ARTIST_ID OR
-                                                ALBUM_ID  IS NOT PREV_ALBUM_ID) THEN 1
-                                           ELSE 0
-                                       END) OVER (ORDER BY ID ROWS UNBOUNDED PRECEDING) AS SESSION_ID
-                                   FROM BASE_HISTORY
-                               ),
-                               ORDERED_SESSIONS AS (
-                                   SELECT *,
-                                       LAG(SESSION_ID) OVER (ORDER BY ID) AS PREV_SESSION_ID
-                                   FROM SESSIONS
-                               ),
-                               CLEANED_DELTAS AS (
-                                   SELECT
-                                       SESSION_ID, TITLE_ID, ARTIST_ID, ALBUM_ID, TIME, SPEED_MULT, SAMPLE_RATE_MULT, LENGTH, URL_ID,
-                                       CASE
-                                           WHEN PREV_SESSION_ID IS NOT SESSION_ID THEN 0
-                                           WHEN TITLE_ID IS NULL THEN 0
-                                           WHEN PREV_EVENT_TYPE IN (0, 17) THEN 0
-                                           WHEN PREV_PLAY_HEAD IS NULL OR PLAY_HEAD < PREV_PLAY_HEAD THEN 0
-                                           WHEN (PLAY_HEAD - PREV_PLAY_HEAD) > ((TIME - PREV_TIME) * 3000.0 * MAX(1.0, SPEED_MULT) * MAX(1.0, SAMPLE_RATE_MULT)) THEN 0
-                                           ELSE (PLAY_HEAD - PREV_PLAY_HEAD)
-                                       END AS DELTA_POS_MS
-                                   FROM ORDERED_SESSIONS
-                               ),
-                               AGGREGATED AS (
-                                   SELECT
-                                       TITLE_ID, ARTIST_ID, ALBUM_ID,
-                                       (SELECT cd.URL_ID
-                                        FROM CLEANED_DELTAS cd
-                                        WHERE cd.SESSION_ID = CLEANED_DELTAS.SESSION_ID
-                                          AND cd.TITLE_ID IS CLEANED_DELTAS.TITLE_ID
-                                          AND cd.ARTIST_ID IS CLEANED_DELTAS.ARTIST_ID
-                                          AND cd.ALBUM_ID IS CLEANED_DELTAS.ALBUM_ID
-                                          AND cd.URL_ID IS NOT NULL
-                                        ORDER BY cd.TIME DESC
-                                        LIMIT 1) AS URL_ID,
-                                       MAX(TIME) AS MAX_TIME,
-                                       MAX(LENGTH) AS TRACK_LENGTH,
-                                       SUM(DELTA_POS_MS) AS SUM_DELTA,
-                                       SUM(DELTA_POS_MS / (SPEED_MULT * SAMPLE_RATE_MULT)) AS SUM_REALTIME
-                                   FROM CLEANED_DELTAS
-                                   GROUP BY SESSION_ID, TITLE_ID, ARTIST_ID, ALBUM_ID
-                                   HAVING SUM(DELTA_POS_MS) > 0
-                               )
-                               SELECT
-                                   datetime(agg.MAX_TIME, 'unixepoch', 'localtime') AS TIME,
-                                   a.VALUE AS ARTIST,
-                                   al.VALUE AS ALBUM,
-                                   ti.VALUE AS TRACK,
-                                   agg.SUM_REALTIME / 1000.0 AS PLAYED_TIME,
-                                   u.VALUE AS URL,
-                                   CASE
-                                       WHEN agg.TRACK_LENGTH > 0
-                                       THEN (agg.SUM_DELTA / CAST(agg.TRACK_LENGTH AS REAL)) * 100.0
-                                       ELSE 0.0
-                                   END AS PLAY_PERCENTAGE,
-                                   CASE
-                                       WHEN agg.TRACK_LENGTH > 0
-                                            AND (agg.SUM_DELTA / CAST(agg.TRACK_LENGTH AS REAL)) * 100.0 >= @SkipThreshold
-                                       THEN 'Listened'
-                                       ELSE 'Skipped'
-                                   END AS STATUS
-                               FROM AGGREGATED agg
-                               LEFT JOIN ARTISTS a ON a.ID = agg.ARTIST_ID
-                               LEFT JOIN ALBUMS al ON al.ID = agg.ALBUM_ID
-                               LEFT JOIN TITLES ti ON ti.ID = agg.TITLE_ID
-                               LEFT JOIN URLS u ON u.ID = agg.URL_ID
-                               ORDER BY agg.MAX_TIME DESC;";
+                string sql = @"
+WITH br AS (
+    SELECT h.""ID"", h.""EVENT_TYPE"",
+           LAG(h.""EVENT_TYPE"") OVER (ORDER BY h.""ID"") AS ""PEV""
+    FROM ""HISTORY"" h WHERE h.""EVENT_TYPE"" IN (1, 16)
+),
+bnd AS (                          -- rows that start a listen
+    SELECT ""ID"" FROM br WHERE ""EVENT_TYPE"" = 16
+    UNION ALL
+    SELECT ""ID"" FROM br WHERE ""EVENT_TYPE"" = 1 AND COALESCE(""PEV"", 0) <> 16
+),
+flag AS (                         -- tag every row with the listen it belongs to
+    SELECT h.""ID"", h.""TIME"", h.""PLAY_HEAD"", h.""SPEED"", h.""SAMPLE_RATE"", h.""EVENT_TYPE"",
+           h.""PLAYER_STATE"", h.""TRACK_ID"",
+           CASE WHEN b.""ID"" IS NOT NULL AND h.""EVENT_TYPE"" = 16
+                THEN tr.""URL_ID"" END AS ""ANCHOR_URL"",      -- URL of the track starting here
+           CASE WHEN LEAD(h.""EVENT_TYPE"") OVER w = 16
+                THEN LEAD(h.""PLAY_HEAD"") OVER w END AS ""END_PH"",  -- where it ended
+           SUM(CASE WHEN b.""ID"" IS NOT NULL THEN 1 ELSE 0 END) OVER (ORDER BY h.""ID"") AS ""LISTEN""
+    FROM ""HISTORY"" h
+    LEFT JOIN bnd b       ON b.""ID""  = h.""ID""
+    LEFT JOIN ""TRACKS"" tr ON tr.""ID"" = h.""TRACK_ID""
+    WINDOW w AS (ORDER BY h.""ID"")
+),
+head AS (                         -- track + start time + end position of the listen
+    SELECT ""LISTEN"", MIN(""TIME"") AS ""START_TIME"",
+           MAX(CASE WHEN ""EVENT_TYPE"" = 1 THEN ""TRACK_ID"" END) AS ""TC_TID"",
+           MIN(""ANCHOR_URL"") AS ""ANCHOR_URL"", MAX(""END_PH"") AS ""END_PH""
+    FROM flag WHERE ""LISTEN"" > 0 GROUP BY ""LISTEN""
+),
+inside AS (                       -- previous row inside the same listen
+    SELECT f.*, LAG(f.""PLAY_HEAD"")    OVER w2 AS ""PH0"",
+           LAG(f.""PLAYER_STATE"")      OVER w2 AS ""PS0"",
+           CASE WHEN LAG(f.""PLAYER_STATE"") OVER w2 = 3     -- it played through the gap
+                THEN (f.""TIME"" - LAG(f.""TIME"") OVER w2) * 1000.0
+                     * (100 + COALESCE(LAG(f.""SPEED"")       OVER w2, 0))
+                     * (100 + COALESCE(LAG(f.""SAMPLE_RATE"") OVER w2, 0)) / 10000.0
+                ELSE 0 END AS ""ADV""                        -- ms expected to advance
+    FROM flag f
+    WHERE f.""LISTEN"" > 0 AND f.""EVENT_TYPE"" <> 16
+      AND NOT (f.""PLAYER_STATE"" = 7 AND f.""PLAY_HEAD"" = 0)
+    WINDOW w2 AS (PARTITION BY f.""LISTEN"" ORDER BY f.""ID"")
+),
+marked AS (
+    SELECT i.*,
+           CASE WHEN i.""PH0"" IS NULL THEN 1
+                WHEN i.""PLAYER_STATE"" = 6 AND i.""PS0"" = 3 THEN 0              -- pause row: lag, not a jump
+                WHEN i.""PLAY_HEAD"" < i.""PH0"" + i.""ADV"" - 100 THEN 1           -- seek back
+                WHEN i.""PLAY_HEAD"" > i.""PH0"" + i.""ADV"" + 100 THEN 1           -- skip forward
+                ELSE 0 END AS ""IS_NEW"",
+           CASE WHEN i.""PH0"" IS NOT NULL
+                     AND NOT (i.""PLAYER_STATE"" = 6 AND i.""PS0"" = 3)
+                     AND i.""PLAY_HEAD"" > i.""PH0"" + i.""ADV"" + 100
+                THEN i.""PLAY_HEAD"" - i.""PH0"" - i.""ADV"" ELSE 0 END AS ""SKIPPED""
+    FROM inside i
+),
+seg AS (
+    SELECT m.*, SUM(m.""IS_NEW"") OVER (PARTITION BY m.""LISTEN"" ORDER BY m.""ID"") AS ""SEG_NO""
+    FROM marked m
+),
+bounds AS (                       -- one continuous segment
+    SELECT s.""LISTEN"", s.""SEG_NO"",
+           MIN(s.""PLAY_HEAD"") AS ""FROM_POS"", MAX(s.""PLAY_HEAD"") AS ""TO_POS"",
+           MAX(s.""SKIPPED"")   AS ""SKIP_MS"",
+           MAX(s.""SEG_NO"") OVER (PARTITION BY s.""LISTEN"") AS ""MAX_SEG"",
+           MAX(s.""END_PH"")  AS ""END_PH""
+    FROM seg s GROUP BY s.""LISTEN"", s.""SEG_NO""
+),
+all_bounds AS (                   -- + listens that have no row between their boundaries
+    SELECT ""LISTEN"", ""SEG_NO"", ""FROM_POS"", ""TO_POS"", ""SKIP_MS"", ""MAX_SEG"", ""END_PH""
+    FROM bounds
+    UNION ALL
+    SELECT h.""LISTEN"", 1, 0, h.""END_PH"", 0, 1, h.""END_PH""
+    FROM head h
+    WHERE COALESCE(h.""END_PH"", 0) > 0
+      AND NOT EXISTS (SELECT 1 FROM bounds b WHERE b.""LISTEN"" = h.""LISTEN"")
+),
+bounds2 AS (                      -- the last segment ends at the next TrackChanging's playhead
+    SELECT ""LISTEN"", ""SEG_NO"", ""SKIP_MS"", ""FROM_POS"",
+           CASE WHEN ""SEG_NO"" = ""MAX_SEG"" AND COALESCE(""END_PH"", 0) > ""TO_POS""
+                THEN ""END_PH"" ELSE ""TO_POS"" END AS ""TO_POS""
+    FROM all_bounds
+),
+cov AS (                          -- how much of each segment is not already covered
+    SELECT b.*, MAX(b.""TO_POS"") OVER (PARTITION BY b.""LISTEN"" ORDER BY b.""FROM_POS""
+                                      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS ""PREV_MAX""
+    FROM bounds2 b
+),
+per_listen AS (
+    SELECT ""LISTEN"",
+           SUM(CASE WHEN ""TO_POS"" > ""FROM_POS"" THEN ""TO_POS"" - ""FROM_POS"" ELSE 0 END) AS ""PLAYED_MS"",
+           SUM(MAX(0, ""TO_POS"" - MAX(""FROM_POS"", COALESCE(""PREV_MAX"", -1))))          AS ""COVERED_MS"",
+           COUNT(*)                                       AS ""SEGMENTS"",
+           SUM(CASE WHEN ""SKIP_MS"" > 0 THEN 1 ELSE 0 END) AS ""SKIPS"",
+           SUM(""SKIP_MS"")                                 AS ""SKIPPED_MS""
+    FROM cov GROUP BY ""LISTEN""
+),
+resolved AS (                     -- only for listens whose TrackChanged row was never saved
+    SELECT h.""LISTEN"", t.""ID"" AS ""TID"",
+           ROW_NUMBER() OVER (PARTITION BY h.""LISTEN""
+               ORDER BY CASE WHEN h.""END_PH"" > 0 AND t.""LENGTH"" > 0
+                             THEN abs(t.""LENGTH"" - h.""END_PH"") ELSE 0 END, t.""ID"") AS ""RN""
+    FROM head h
+    JOIN ""TRACKS"" t ON t.""URL_ID"" = h.""ANCHOR_URL""
+    WHERE h.""TC_TID"" IS NULL
+)
+SELECT datetime(h.""START_TIME"", 'unixepoch', 'localtime')   AS ""TIME"",
+       a.""Value""                                            AS ""ARTIST"",
+       al.""Value""                                           AS ""ALBUM"",
+       ti.""Value""                                           AS ""TRACK"",
+       time(COALESCE(p.""PLAYED_MS"", 0) / 1000, 'unixepoch') AS ""PLAYED_TIME"",
+       ROUND(100.0 * COALESCE(p.""PLAYED_MS"", 0)
+             / NULLIF(tr.""LENGTH"", 0), 1)                   AS ""PLAY_PERCENTAGE"",
+       CASE WHEN 100.0 * COALESCE(p.""PLAYED_MS"", 0)
+                 >= 30.0 * COALESCE(tr.""LENGTH"", 0)
+            THEN 'Listened' ELSE 'Skipped' END              AS ""LISTENED/SKIPPED"",
+       u.""Value""                                            AS ""URL"",
+       ROUND(100.0 * COALESCE(p.""COVERED_MS"", 0)
+             / NULLIF(tr.""LENGTH"", 0), 1)                   AS ""COVERED_PERCENTAGE"",
+       COALESCE(p.""SEGMENTS"", 0)                            AS ""SEGMENTS"",
+       COALESCE(p.""SKIPS"", 0)                               AS ""SKIPS"",
+       time(COALESCE(p.""SKIPPED_MS"", 0) / 1000, 'unixepoch') AS ""SKIPPED""
+FROM head h
+LEFT JOIN resolved r ON r.""LISTEN"" = h.""LISTEN"" AND r.""RN"" = 1
+JOIN ""TRACKS"" tr     ON tr.""ID"" = COALESCE(h.""TC_TID"", r.""TID"")
+LEFT JOIN per_listen p ON p.""LISTEN"" = h.""LISTEN""
+LEFT JOIN ""ARTISTS"" a  ON a.""ID""  = tr.""ARTIST_ID""
+LEFT JOIN ""ALBUMS""  al ON al.""ID""  = tr.""ALBUM_ID""
+LEFT JOIN ""TITLES""  ti ON ti.""ID""  = tr.""TITLE_ID""
+LEFT JOIN ""URLS""    u  ON u.""ID""  = tr.""URL_ID""
+ORDER BY h.""START_TIME"" DESC, h.""LISTEN"" DESC;";
 
                 var table = new DataTable();
                 using (var conn = new SQLiteConnection($"Data Source={_dbPath};Version=3;"))
