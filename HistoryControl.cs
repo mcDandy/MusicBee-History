@@ -6,10 +6,12 @@ using System.Windows.Forms;
 
 namespace MusicBeePlugin
 {
-    public partial class HistoryControl : UserControl
+    public partial class HistoryControl : UserControl, IMessageFilter
     {
+        private const int WmMouseWheel = 0x020A;
         private readonly string _dbPath;
         private readonly Plugin.MusicBeeApiInterface _mbApi;
+        private bool _mouseWheelFilterRegistered;
 
         public HistoryControl(string dbPath, Plugin.MusicBeeApiInterface mbApi)
         {
@@ -22,6 +24,53 @@ namespace MusicBeePlugin
             ApplyThemeToTabs();
 
             Load += HistoryControl_Load;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (GetSettingInt("musicbee_theme", 1) == 1 && !_mouseWheelFilterRegistered)
+            {
+                Application.AddMessageFilter(this);
+                _mouseWheelFilterRegistered = true;
+            }
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (_mouseWheelFilterRegistered)
+            {
+                Application.RemoveMessageFilter(this);
+                _mouseWheelFilterRegistered = false;
+            }
+            base.OnHandleDestroyed(e);
+        }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != WmMouseWheel || historyTabControl.SelectedTab == null)
+            {
+                return false;
+            }
+
+            DataGridView grid = historyTabControl.SelectedTab == tabPage1 ? dataGridView1
+                : historyTabControl.SelectedTab == tabPage2 ? dataGridView2
+                : historyTabControl.SelectedTab == tabPage3 ? dataGridView3
+                : null;
+            if (grid == null || grid.Parent == null)
+            {
+                return false;
+            }
+
+            Point cursor = Control.MousePosition;
+            if (!grid.Parent.RectangleToScreen(grid.Parent.ClientRectangle).Contains(cursor))
+            {
+                return false;
+            }
+
+            int delta = unchecked((short)((m.WParam.ToInt64() >> 16) & 0xFFFF));
+            ((ThemedDataGridView)grid).ScrollByWheelDelta(delta);
+            return true;
         }
 
         protected override void OnParentChanged(EventArgs e)
@@ -223,24 +272,20 @@ namespace MusicBeePlugin
 
         private sealed class ThemedDataGridView : DataGridView
         {
-            private const int WmMouseWheel = 0x020A;
             private int _wheelDeltaRemainder;
 
-            protected override void WndProc(ref Message m)
+            public void ScrollByWheelDelta(int delta)
             {
-                if (m.Msg != WmMouseWheel || RowCount == 0)
+                if (RowCount == 0)
                 {
-                    base.WndProc(ref m);
                     return;
                 }
 
-                int delta = unchecked((short)((m.WParam.ToInt64() >> 16) & 0xFFFF));
                 _wheelDeltaRemainder += delta;
                 int notches = _wheelDeltaRemainder / 120;
                 _wheelDeltaRemainder %= 120;
                 if (notches == 0)
                 {
-                    m.Result = IntPtr.Zero;
                     return;
                 }
 
@@ -249,14 +294,22 @@ namespace MusicBeePlugin
                 int rowsToScroll = lines < 0 ? displayedRows : Math.Max(1, lines) * Math.Abs(notches);
                 int currentFirstRow = Math.Max(0, FirstDisplayedScrollingRowIndex);
                 int maxFirstRow = Math.Max(0, RowCount - displayedRows);
-                int direction = Math.Sign(notches);
-                int newFirstRow = Math.Max(0, Math.Min(maxFirstRow, currentFirstRow - direction * rowsToScroll));
+                int newFirstRow = Math.Max(0, Math.Min(maxFirstRow, currentFirstRow - Math.Sign(notches) * rowsToScroll));
                 if (newFirstRow != currentFirstRow)
                 {
                     FirstDisplayedScrollingRowIndex = newFirstRow;
                 }
+            }
 
-                m.Result = IntPtr.Zero;
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == 0x020A)
+                {
+                    ScrollByWheelDelta(unchecked((short)((m.WParam.ToInt64() >> 16) & 0xFFFF)));
+                    return;
+                }
+
+                base.WndProc(ref m);
             }
         }
 
