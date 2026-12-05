@@ -1,0 +1,17 @@
+{
+  "name": "Legacy",
+  "background": "#F0F0F0",
+  "foreground": "#000000",
+  "alternateBackground": "#FAFAFA",
+  "gridColor": "#E6E6E6",
+  "headerBackground": "#F0F0F0",
+  "headerForeground": "#000000",
+  "selectionBackground": "#0078D7",
+  "selectionForeground": "#FFFFFF",
+  "tabBackground": "#F0F0F0",
+  "tabForeground": "#000000",
+  "selectedTabBackground": "#FFFFFF",
+  "selectedTabForeground": "#000000",
+  "scrollbarTrack": "#F0F0F0",
+  "scrollbarThumb": "#808080"
+}

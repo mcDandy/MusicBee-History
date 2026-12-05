@@ -2,6 +2,7 @@
 using System.Data;
 using System.Data.SQLite;
 using System.Drawing;
+using System.IO;
 using System.Windows.Forms;
 
 namespace MusicBeePlugin
@@ -11,6 +12,8 @@ namespace MusicBeePlugin
         private const int WmMouseWheel = 0x020A;
         private readonly string _dbPath;
         private readonly Plugin.MusicBeeApiInterface _mbApi;
+        private string _themeSelection;
+        private CustomTheme _customTheme;
         private bool _mouseWheelFilterRegistered;
 
         public HistoryControl(string dbPath, Plugin.MusicBeeApiInterface mbApi)
@@ -18,6 +21,20 @@ namespace MusicBeePlugin
             InitializeComponent();
             _dbPath = dbPath;
             _mbApi = mbApi;
+            _themeSelection = GetThemeSelection();
+            if (_themeSelection != "legacy" && _themeSelection != "follow-musicbee")
+            {
+                try
+                {
+                    string themeDirectory = ThemeManager.EnsureThemeDirectory(Path.GetDirectoryName(typeof(Plugin).Assembly.Location));
+                    _customTheme = ThemeManager.LoadTheme(themeDirectory, _themeSelection);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException || ex is ArgumentException)
+                {
+                    MessageBox.Show("The selected theme could not be loaded: " + ex.Message, "Detailed History Themes");
+                    _themeSelection = "follow-musicbee";
+                }
+            }
 
             Dock = DockStyle.Fill;
             AutoSize = false;
@@ -29,7 +46,7 @@ namespace MusicBeePlugin
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (GetSettingInt("musicbee_theme", 1) == 1 && !_mouseWheelFilterRegistered)
+            if (_themeSelection != "legacy" && !_mouseWheelFilterRegistered)
             {
                 Application.AddMessageFilter(this);
                 _mouseWheelFilterRegistered = true;
@@ -76,9 +93,9 @@ namespace MusicBeePlugin
         protected override void OnParentChanged(EventArgs e)
         {
             base.OnParentChanged(e);
-            if (Parent != null && GetSettingInt("musicbee_theme", 1) == 1)
+            if (Parent != null && _themeSelection != "legacy")
             {
-                Parent.BackColor = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+                Parent.BackColor = GetThemeColor("Background", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground));
             }
         }
 
@@ -91,28 +108,45 @@ namespace MusicBeePlugin
 
         private int GetSettingInt(string id, int defaultValue)
         {
-            using (SQLiteCommand cmd = new SQLiteCommand("SELECT VALUE FROM SETTINGS WHERE ID=@id", new SQLiteConnection($"Data Source={_dbPath};Version=3;")))
+            string value = GetSettingString(id);
+            return int.TryParse(value, out int result) ? result : defaultValue;
+        }
+
+        private string GetSettingString(string id)
+        {
+            using (SQLiteConnection connection = new SQLiteConnection($"Data Source={_dbPath};Version=3;"))
+            using (SQLiteCommand command = new SQLiteCommand("SELECT VALUE FROM SETTINGS WHERE ID=@id", connection))
             {
-                cmd.Parameters.AddWithValue("@id", id);
-                cmd.Connection.Open();
-                var result = cmd.ExecuteScalar();
-                if (result != null && int.TryParse(result.ToString(), out int value))
-                {
-                    return value;
-                }
+                command.Parameters.AddWithValue("@id", id);
+                connection.Open();
+                object result = command.ExecuteScalar();
+                return result == null || result == DBNull.Value ? null : result.ToString();
             }
-            return defaultValue;
+        }
+
+        private string GetThemeSelection()
+        {
+            string selection = GetSettingString("musicbee_theme");
+            if (selection == "0" || selection == "legacy")
+            {
+                return ThemeManager.LegacyFileName;
+            }
+            if (selection == "1" || string.IsNullOrWhiteSpace(selection))
+            {
+                return "follow-musicbee";
+            }
+            return selection;
+        }
+
+        private Color GetThemeColor(string propertyName, Color musicBeeColor)
+        {
+            return _customTheme == null ? musicBeeColor : _customTheme.GetColor(propertyName);
         }
 
         private void ApplyThemeToTabs()
         {
-            if (GetSettingInt("musicbee_theme", 1) != 1)
-            {
-                return;
-            }
-
-            Color background = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
-            Color foreground = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
+            Color background = GetThemeColor("Background", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground));
+            Color foreground = GetThemeColor("Foreground", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground));
             BackColor = background;
             historyTabControl.BackColor = background;
             historyTabControl.ForeColor = foreground;
@@ -129,12 +163,14 @@ namespace MusicBeePlugin
                 page.Padding = Padding.Empty;
             }
 
-            WrapGridWithThemedScrollBar(tabPage1, dataGridView1, background);
-            WrapGridWithThemedScrollBar(tabPage2, dataGridView2, background);
-            WrapGridWithThemedScrollBar(tabPage3, dataGridView3, background);
+            Color scrollbarTrack = GetThemeColor("ScrollbarTrack", background);
+            Color scrollbarThumb = GetThemeColor("ScrollbarThumb", GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground));
+            WrapGridWithThemedScrollBar(tabPage1, dataGridView1, scrollbarTrack, scrollbarThumb);
+            WrapGridWithThemedScrollBar(tabPage2, dataGridView2, scrollbarTrack, scrollbarThumb);
+            WrapGridWithThemedScrollBar(tabPage3, dataGridView3, scrollbarTrack, scrollbarThumb);
         }
 
-        private void WrapGridWithThemedScrollBar(TabPage page, DataGridView grid, Color trackColor)
+        private void WrapGridWithThemedScrollBar(TabPage page, DataGridView grid, Color trackColor, Color thumbColor)
         {
             page.Controls.Remove(grid);
 
@@ -145,8 +181,7 @@ namespace MusicBeePlugin
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
             };
-            ThemedGridScrollBar scrollBar = new ThemedGridScrollBar(grid, trackColor,
-                GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground));
+            ThemedGridScrollBar scrollBar = new ThemedGridScrollBar(grid, trackColor, thumbColor, _customTheme != null);
             grid.ScrollBars = ScrollBars.None;
             grid.Margin = Padding.Empty;
             grid.Dock = DockStyle.None;
@@ -186,11 +221,11 @@ namespace MusicBeePlugin
         {
             bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
             Color background = selected
-                ? GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground)
-                : GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+                ? GetThemeColor("SelectedTabBackground", GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground))
+                : GetThemeColor("TabBackground", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground));
             Color foreground = selected
-                ? GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentForeground)
-                : GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
+                ? GetThemeColor("SelectedTabForeground", GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentForeground))
+                : GetThemeColor("TabForeground", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground));
 
             using (SolidBrush backgroundBrush = new SolidBrush(background))
             {
@@ -208,13 +243,13 @@ namespace MusicBeePlugin
 
         private void ApplyMusicBeeTheme(DataGridView grid)
         {
-            Color background = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
-            Color foreground = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
-            Color alternateBackground = GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
-            Color headerBackground = GetMusicBeeColor(Plugin.SkinElement.SkinInputPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
-            Color headerForeground = GetMusicBeeColor(Plugin.SkinElement.SkinInputPanelLabel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
-            Color selectionBackground = GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground);
-            Color selectionForeground = GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentForeground);
+            Color background = GetThemeColor("Background", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground));
+            Color foreground = GetThemeColor("Foreground", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground));
+            Color alternateBackground = GetThemeColor("AlternateBackground", GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground));
+            Color headerBackground = GetThemeColor("HeaderBackground", GetMusicBeeColor(Plugin.SkinElement.SkinInputPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground));
+            Color headerForeground = GetThemeColor("HeaderForeground", GetMusicBeeColor(Plugin.SkinElement.SkinInputPanelLabel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground));
+            Color selectionBackground = GetThemeColor("SelectionBackground", GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground));
+            Color selectionForeground = GetThemeColor("SelectionForeground", GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentForeground));
 
             grid.EnableHeadersVisualStyles = false;
             grid.BackgroundColor = background;
@@ -228,7 +263,7 @@ namespace MusicBeePlugin
             grid.AlternatingRowsDefaultCellStyle.SelectionForeColor = selectionForeground;
             grid.ColumnHeadersDefaultCellStyle.BackColor = headerBackground;
             grid.ColumnHeadersDefaultCellStyle.ForeColor = headerForeground;
-            grid.GridColor = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBorder);
+            grid.GridColor = GetThemeColor("GridColor", GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBorder));
         }
 
         private Color GetMusicBeeColor(Plugin.SkinElement element, Plugin.ElementState state, Plugin.ElementComponent component)
@@ -318,15 +353,17 @@ namespace MusicBeePlugin
             private readonly DataGridView _grid;
             private readonly Color _trackColor;
             private readonly Color _preferredThumbColor;
+            private readonly bool _useExactThumbColor;
 
             public DataGridView Grid => _grid;
             private int _dragOffset = -1;
 
-            public ThemedGridScrollBar(DataGridView grid, Color trackColor, Color preferredThumbColor)
+            public ThemedGridScrollBar(DataGridView grid, Color trackColor, Color preferredThumbColor, bool useExactThumbColor)
             {
                 _grid = grid;
                 _trackColor = trackColor;
                 _preferredThumbColor = preferredThumbColor;
+                _useExactThumbColor = useExactThumbColor;
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
                 _grid.Scroll += GridChanged;
                 _grid.DataBindingComplete += GridDataBindingComplete;
@@ -339,7 +376,7 @@ namespace MusicBeePlugin
             {
                 e.Graphics.Clear(_trackColor);
                 Rectangle thumb = GetThumbBounds();
-                Color thumbColor = GetContrastingThumbColor(_trackColor, _preferredThumbColor);
+                Color thumbColor = _useExactThumbColor ? _preferredThumbColor : GetContrastingThumbColor(_trackColor, _preferredThumbColor);
                 using (SolidBrush brush = new SolidBrush(thumbColor))
                 using (Pen outline = new Pen(GetBrightness(_trackColor) > 127 ? Color.Black : Color.White))
                 {
@@ -483,7 +520,7 @@ namespace MusicBeePlugin
             grid.RowHeadersVisible = false;
             grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-            if (GetSettingInt("musicbee_theme", 1) == 1)
+            if (_themeSelection != "legacy")
             {
                 grid.Margin = Padding.Empty;
                 grid.ScrollBars = ScrollBars.None;

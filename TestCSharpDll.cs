@@ -16,7 +16,8 @@ namespace MusicBeePlugin
         System.Windows.Forms.ComboBox themeBox;
         int? savedSeconds=null;
         int? savedSkipThreshold=null;
-        int? savedTheme=null;
+        string savedTheme;
+        string themeDirectory;
 
         public PluginInfo Initialise(IntPtr apiInterfacePtr)
         {
@@ -37,6 +38,7 @@ namespace MusicBeePlugin
                 about.MinApiRevision = MinApiRevision;
                 about.ReceiveNotifications = (ReceiveNotificationFlags)0xff;
                 about.ConfigurationPanelHeight = 25;   // height in pixels that musicbee should reserve in a panel for config settings. When set, a handle to an empty panel will be passed to the Configure function
+                themeDirectory = ThemeManager.EnsureThemeDirectory(Path.GetDirectoryName(typeof(Plugin).Assembly.Location));
                 InitDatabase();
                 return about;
             }
@@ -146,14 +148,15 @@ namespace MusicBeePlugin
                 themeBox.DropDownStyle = ComboBoxStyle.DropDownList;
                 themeBox.DisplayMember = "Key";
                 themeBox.ValueMember = "Value";
-                themeBox.DataSource = new[]
+                List<string> themeErrors;
+                themeBox.DataSource = ThemeManager.GetThemeChoices(themeDirectory, out themeErrors);
+                if (themeErrors.Count > 0)
                 {
-                    new KeyValuePair<string, int>("Legacy", 0),
-                    new KeyValuePair<string, int>("Follow MusicBee", 1)
-                };
-                themeBox.Bounds = new Rectangle(themePrompt.Bounds.Right + 10, 0, 100, themeBox.Height);
+                    MessageBox.Show("Some theme files could not be loaded:\n\n" + string.Join("\n", themeErrors), "Detailed History Themes");
+                }
+                themeBox.Bounds = new Rectangle(themePrompt.Bounds.Right + 10, 0, 150, themeBox.Height);
 
-                if (savedTheme is null)
+                if (savedTheme == null)
                 {
                     using (SQLiteConnection conn = new SQLiteConnection($"Data Source={dbFullPath};Version=3;"))
                     {
@@ -163,14 +166,21 @@ namespace MusicBeePlugin
                             object result = c.ExecuteScalar();
                             if (result != null && result != DBNull.Value)
                             {
-                                savedTheme = Convert.ToInt32(result);
+                                string storedTheme = result.ToString();
+                                savedTheme = storedTheme == "0" || storedTheme == "legacy" ? ThemeManager.LegacyFileName
+                                    : storedTheme == "1" ? "follow-musicbee"
+                                    : storedTheme;
                             }
                         }
                     }
                 }
 
                 configPanel.Controls.Add(themeBox);
-                themeBox.SelectedValue = savedTheme ?? 1;
+                themeBox.SelectedValue = savedTheme ?? "follow-musicbee";
+                if (themeBox.SelectedIndex < 0)
+                {
+                    themeBox.SelectedValue = "follow-musicbee";
+                }
             }
             return true;
         }
@@ -208,7 +218,7 @@ namespace MusicBeePlugin
                     c.ExecuteNonQuery();
                 }
 
-                savedTheme = (int)themeBox.SelectedValue;
+                savedTheme = themeBox.SelectedValue.ToString();
                 using (SQLiteCommand c = new SQLiteCommand("INSERT OR REPLACE INTO SETTINGS (ID, VALUE) VALUES ('musicbee_theme', @value)", conn))
                 {
                     c.Parameters.AddWithValue("@value", savedTheme);
