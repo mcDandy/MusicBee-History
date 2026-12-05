@@ -18,6 +18,8 @@ namespace MusicBeePlugin
         int? savedSkipThreshold=null;
         string savedTheme;
         string themeDirectory;
+        private Control dockablePanel;
+        private EventHandler dockablePanelResizeHandler;
 
         public PluginInfo Initialise(IntPtr apiInterfacePtr)
         {
@@ -156,21 +158,19 @@ namespace MusicBeePlugin
                 }
                 themeBox.Bounds = new Rectangle(themePrompt.Bounds.Right + 10, 0, 150, themeBox.Height);
 
-                if (savedTheme == null)
+                savedTheme = null;
+                using (SQLiteConnection conn = new SQLiteConnection($"Data Source={dbFullPath};Version=3;"))
                 {
-                    using (SQLiteConnection conn = new SQLiteConnection($"Data Source={dbFullPath};Version=3;"))
+                    conn.Open();
+                    using (SQLiteCommand c = new SQLiteCommand("SELECT CAST(VALUE AS TEXT) FROM SETTINGS WHERE ID='musicbee_theme'", conn))
                     {
-                        conn.Open();
-                        using (SQLiteCommand c = new SQLiteCommand("SELECT VALUE FROM SETTINGS WHERE ID='musicbee_theme'", conn))
+                        object result = c.ExecuteScalar();
+                        if (result != null && result != DBNull.Value)
                         {
-                            object result = c.ExecuteScalar();
-                            if (result != null && result != DBNull.Value)
-                            {
-                                string storedTheme = result.ToString();
-                                savedTheme = storedTheme == "0" || storedTheme == "legacy" ? ThemeManager.LegacyFileName
-                                    : storedTheme == "1" ? "follow-musicbee"
-                                    : storedTheme;
-                            }
+                            string storedTheme = result.ToString();
+                            savedTheme = storedTheme == "0" || storedTheme == "legacy" ? ThemeManager.LegacyFileName
+                                : storedTheme == "1" ? "follow-musicbee"
+                                : storedTheme;
                         }
                     }
                 }
@@ -181,6 +181,7 @@ namespace MusicBeePlugin
                 {
                     themeBox.SelectedValue = "follow-musicbee";
                 }
+                savedTheme = themeBox.SelectedValue.ToString();
             }
             return true;
         }
@@ -218,12 +219,22 @@ namespace MusicBeePlugin
                     c.ExecuteNonQuery();
                 }
 
+                if (themeBox.SelectedValue == null)
+                {
+                    throw new InvalidOperationException("No theme is selected.");
+                }
+
                 savedTheme = themeBox.SelectedValue.ToString();
                 using (SQLiteCommand c = new SQLiteCommand("INSERT OR REPLACE INTO SETTINGS (ID, VALUE) VALUES ('musicbee_theme', @value)", conn))
                 {
                     c.Parameters.AddWithValue("@value", savedTheme);
                     c.ExecuteNonQuery();
                 }
+            }
+
+            if (dockablePanel != null && !dockablePanel.IsDisposed)
+            {
+                OnDockablePanelCreated(dockablePanel);
             }
         }
 
@@ -270,9 +281,15 @@ namespace MusicBeePlugin
         //  to set a MusicBee header for the panel, set about.TargetApplication in the Initialise function above to the panel header text
         public int OnDockablePanelCreated(Control panel)
         {
+            dockablePanel = panel;
+
             void BuildPanel()
             {
                 panel.SuspendLayout();
+                if (dockablePanelResizeHandler != null)
+                {
+                    panel.Resize -= dockablePanelResizeHandler;
+                }
                 panel.Controls.Clear();
 
                 var historyPanel = new HistoryControl(Path.Combine(mbApiInterface.Setting_GetPersistentStoragePath(), DBNAME), mbApiInterface)
@@ -285,14 +302,9 @@ namespace MusicBeePlugin
 
                 panel.Controls.Add(historyPanel);
 
-                void ResizeChild(object s, EventArgs e)
-                {
-                    historyPanel.Bounds = panel.ClientRectangle;
-                }
-
-                panel.Resize -= ResizeChild;
-                panel.Resize += ResizeChild;
-                ResizeChild(panel, EventArgs.Empty);
+                dockablePanelResizeHandler = (s, e) => historyPanel.Bounds = panel.ClientRectangle;
+                panel.Resize += dockablePanelResizeHandler;
+                dockablePanelResizeHandler(panel, EventArgs.Empty);
 
                 panel.ResumeLayout(true);
             }

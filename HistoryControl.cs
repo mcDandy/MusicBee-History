@@ -115,7 +115,7 @@ namespace MusicBeePlugin
         private string GetSettingString(string id)
         {
             using (SQLiteConnection connection = new SQLiteConnection($"Data Source={_dbPath};Version=3;"))
-            using (SQLiteCommand command = new SQLiteCommand("SELECT VALUE FROM SETTINGS WHERE ID=@id", connection))
+            using (SQLiteCommand command = new SQLiteCommand("SELECT CAST(VALUE AS TEXT) FROM SETTINGS WHERE ID=@id", connection))
             {
                 command.Parameters.AddWithValue("@id", id);
                 connection.Open();
