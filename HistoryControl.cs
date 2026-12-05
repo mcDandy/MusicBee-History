@@ -101,7 +101,9 @@ namespace MusicBeePlugin
             grid.ScrollBars = ScrollBars.None;
             grid.Margin = Padding.Empty;
             grid.Dock = DockStyle.None;
+            grid.MouseEnter += Grid_MouseEnter;
             scrollBar.Dock = DockStyle.None;
+            scrollBar.MouseEnter += Grid_MouseEnter;
             container.Controls.Add(grid);
             container.Controls.Add(scrollBar);
 
@@ -115,6 +117,20 @@ namespace MusicBeePlugin
             container.Resize += LayoutGridAndScrollBar;
             page.Controls.Add(container);
             LayoutGridAndScrollBar(container, EventArgs.Empty);
+        }
+
+        private void Grid_MouseEnter(object sender, EventArgs e)
+        {
+            DataGridView grid = sender as DataGridView;
+            if (grid == null && sender is ThemedGridScrollBar scrollBar)
+            {
+                grid = scrollBar.Grid;
+            }
+
+            if (grid != null && !grid.Focused)
+            {
+                grid.Focus();
+            }
         }
 
         private void HistoryTabControl_DrawItem(object sender, DrawItemEventArgs e)
@@ -205,11 +221,52 @@ namespace MusicBeePlugin
             }
         }
 
+        private sealed class ThemedDataGridView : DataGridView
+        {
+            private const int WmMouseWheel = 0x020A;
+            private int _wheelDeltaRemainder;
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg != WmMouseWheel || RowCount == 0)
+                {
+                    base.WndProc(ref m);
+                    return;
+                }
+
+                int delta = unchecked((short)((m.WParam.ToInt64() >> 16) & 0xFFFF));
+                _wheelDeltaRemainder += delta;
+                int notches = _wheelDeltaRemainder / 120;
+                _wheelDeltaRemainder %= 120;
+                if (notches == 0)
+                {
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+
+                int displayedRows = Math.Max(1, DisplayedRowCount(false));
+                int lines = SystemInformation.MouseWheelScrollLines;
+                int rowsToScroll = lines < 0 ? displayedRows : Math.Max(1, lines) * Math.Abs(notches);
+                int currentFirstRow = Math.Max(0, FirstDisplayedScrollingRowIndex);
+                int maxFirstRow = Math.Max(0, RowCount - displayedRows);
+                int direction = Math.Sign(notches);
+                int newFirstRow = Math.Max(0, Math.Min(maxFirstRow, currentFirstRow - direction * rowsToScroll));
+                if (newFirstRow != currentFirstRow)
+                {
+                    FirstDisplayedScrollingRowIndex = newFirstRow;
+                }
+
+                m.Result = IntPtr.Zero;
+            }
+        }
+
         private sealed class ThemedGridScrollBar : Control
         {
             private readonly DataGridView _grid;
             private readonly Color _trackColor;
             private readonly Color _preferredThumbColor;
+
+            public DataGridView Grid => _grid;
             private int _dragOffset = -1;
 
             public ThemedGridScrollBar(DataGridView grid, Color trackColor, Color preferredThumbColor)
@@ -307,9 +364,14 @@ namespace MusicBeePlugin
                 int position = Math.Max(0, Math.Min(maxThumbTop, proposedTop - 4));
                 if (maxFirstRow > 0 && maxThumbTop > 0)
                 {
-                    _grid.FirstDisplayedScrollingRowIndex = position * maxFirstRow / maxThumbTop;
+                    int firstRow = position * maxFirstRow / maxThumbTop;
+                    if (firstRow != _grid.FirstDisplayedScrollingRowIndex)
+                    {
+                        _grid.FirstDisplayedScrollingRowIndex = firstRow;
+                    }
                 }
                 Invalidate();
+                Update();
             }
 
             private static Color GetContrastingThumbColor(Color track, Color preferred)
@@ -329,22 +391,31 @@ namespace MusicBeePlugin
 
             private void GridChanged(object sender, EventArgs e)
             {
-                Invalidate();
+                RefreshThumb();
             }
 
             private void GridDataBindingComplete(object sender, DataGridViewBindingCompleteEventArgs e)
             {
-                Invalidate();
+                RefreshThumb();
             }
 
             private void GridRowsChanged(object sender, DataGridViewRowsAddedEventArgs e)
             {
-                Invalidate();
+                RefreshThumb();
             }
 
             private void GridRowsChanged(object sender, DataGridViewRowsRemovedEventArgs e)
             {
-                Invalidate();
+                RefreshThumb();
+            }
+
+            private void RefreshThumb()
+            {
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    Invalidate();
+                    Update();
+                }
             }
         }
 
