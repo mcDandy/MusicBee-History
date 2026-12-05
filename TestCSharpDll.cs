@@ -13,8 +13,10 @@ namespace MusicBeePlugin
         private PluginInfo about = new PluginInfo();
         System.Windows.Forms.ComboBox textBox;
         System.Windows.Forms.NumericUpDown skipThresholdBox;
+        System.Windows.Forms.ComboBox themeBox;
         int? savedSeconds=null;
         int? savedSkipThreshold=null;
+        int? savedTheme=null;
 
         public PluginInfo Initialise(IntPtr apiInterfacePtr)
         {
@@ -133,6 +135,42 @@ namespace MusicBeePlugin
 
                 configPanel.Controls.Add(skipThresholdBox);
                 skipThresholdBox.Value = savedSkipThreshold ?? 30;
+
+                Label themePrompt = new Label();
+                themePrompt.AutoSize = true;
+                themePrompt.Location = new Point(skipThresholdBox.Bounds.Right + 20, 0);
+                themePrompt.Text = "theme:";
+                configPanel.Controls.Add(themePrompt);
+
+                themeBox = new System.Windows.Forms.ComboBox();
+                themeBox.DropDownStyle = ComboBoxStyle.DropDownList;
+                themeBox.DisplayMember = "Key";
+                themeBox.ValueMember = "Value";
+                themeBox.DataSource = new[]
+                {
+                    new KeyValuePair<string, int>("Legacy", 0),
+                    new KeyValuePair<string, int>("Follow MusicBee", 1)
+                };
+                themeBox.Bounds = new Rectangle(themePrompt.Bounds.Right + 10, 0, 100, themeBox.Height);
+
+                if (savedTheme is null)
+                {
+                    using (SQLiteConnection conn = new SQLiteConnection($"Data Source={dbFullPath};Version=3;"))
+                    {
+                        conn.Open();
+                        using (SQLiteCommand c = new SQLiteCommand("SELECT VALUE FROM SETTINGS WHERE ID='musicbee_theme'", conn))
+                        {
+                            object result = c.ExecuteScalar();
+                            if (result != null && result != DBNull.Value)
+                            {
+                                savedTheme = Convert.ToInt32(result);
+                            }
+                        }
+                    }
+                }
+
+                configPanel.Controls.Add(themeBox);
+                themeBox.SelectedValue = savedTheme ?? 1;
             }
             return true;
         }
@@ -167,6 +205,13 @@ namespace MusicBeePlugin
                 using (SQLiteCommand c = new SQLiteCommand("INSERT OR REPLACE INTO SETTINGS (ID, VALUE) VALUES ('skip_threshold', @value)", conn))
                 {
                     c.Parameters.AddWithValue("@value", savedSkipThreshold);
+                    c.ExecuteNonQuery();
+                }
+
+                savedTheme = (int)themeBox.SelectedValue;
+                using (SQLiteCommand c = new SQLiteCommand("INSERT OR REPLACE INTO SETTINGS (ID, VALUE) VALUES ('musicbee_theme', @value)", conn))
+                {
+                    c.Parameters.AddWithValue("@value", savedTheme);
                     c.ExecuteNonQuery();
                 }
             }

@@ -28,7 +28,7 @@
         /// </summary>
         private void InitializeComponent()
         {
-            this.historyTabControl = new System.Windows.Forms.TabControl();
+            this.historyTabControl = new ThemedTabControl();
             this.tabPage1 = new System.Windows.Forms.TabPage();
             this.dataGridView1 = new System.Windows.Forms.DataGridView();
             this.tabPage2 = new System.Windows.Forms.TabPage();

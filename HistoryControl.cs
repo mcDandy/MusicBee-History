@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Data;
 using System.Data.SQLite;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace MusicBeePlugin
@@ -18,8 +19,18 @@ namespace MusicBeePlugin
 
             Dock = DockStyle.Fill;
             AutoSize = false;
+            ApplyThemeToTabs();
 
             Load += HistoryControl_Load;
+        }
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            if (Parent != null && GetSettingInt("musicbee_theme", 1) == 1)
+            {
+                Parent.BackColor = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+            }
         }
 
         private void HistoryControl_Load(object sender, EventArgs e)
@@ -44,6 +55,299 @@ namespace MusicBeePlugin
             return defaultValue;
         }
 
+        private void ApplyThemeToTabs()
+        {
+            if (GetSettingInt("musicbee_theme", 1) != 1)
+            {
+                return;
+            }
+
+            Color background = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+            Color foreground = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
+            BackColor = background;
+            historyTabControl.BackColor = background;
+            historyTabControl.ForeColor = foreground;
+            ((ThemedTabControl)historyTabControl).TabStripBackColor = background;
+            ((ThemedTabControl)historyTabControl).UseThemedTabStrip = true;
+            historyTabControl.DrawMode = TabDrawMode.OwnerDrawFixed;
+            historyTabControl.DrawItem += HistoryTabControl_DrawItem;
+
+            foreach (TabPage page in historyTabControl.TabPages)
+            {
+                page.UseVisualStyleBackColor = false;
+                page.BackColor = background;
+                page.ForeColor = foreground;
+                page.Padding = Padding.Empty;
+            }
+
+            WrapGridWithThemedScrollBar(tabPage1, dataGridView1, background);
+            WrapGridWithThemedScrollBar(tabPage2, dataGridView2, background);
+            WrapGridWithThemedScrollBar(tabPage3, dataGridView3, background);
+        }
+
+        private void WrapGridWithThemedScrollBar(TabPage page, DataGridView grid, Color trackColor)
+        {
+            page.Controls.Remove(grid);
+
+            Panel container = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = trackColor,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            ThemedGridScrollBar scrollBar = new ThemedGridScrollBar(grid, trackColor,
+                GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground));
+            grid.ScrollBars = ScrollBars.None;
+            grid.Margin = Padding.Empty;
+            grid.Dock = DockStyle.None;
+            scrollBar.Dock = DockStyle.None;
+            container.Controls.Add(grid);
+            container.Controls.Add(scrollBar);
+
+            void LayoutGridAndScrollBar(object sender, EventArgs e)
+            {
+                int scrollBarWidth = Math.Min(16, container.ClientSize.Width);
+                grid.Bounds = new Rectangle(0, 0, Math.Max(0, container.ClientSize.Width - scrollBarWidth), container.ClientSize.Height);
+                scrollBar.Bounds = new Rectangle(container.ClientSize.Width - scrollBarWidth, 0, scrollBarWidth, container.ClientSize.Height);
+            }
+
+            container.Resize += LayoutGridAndScrollBar;
+            page.Controls.Add(container);
+            LayoutGridAndScrollBar(container, EventArgs.Empty);
+        }
+
+        private void HistoryTabControl_DrawItem(object sender, DrawItemEventArgs e)
+        {
+            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+            Color background = selected
+                ? GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground)
+                : GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+            Color foreground = selected
+                ? GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentForeground)
+                : GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
+
+            using (SolidBrush backgroundBrush = new SolidBrush(background))
+            {
+                e.Graphics.FillRectangle(backgroundBrush, e.Bounds);
+            }
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                historyTabControl.TabPages[e.Index].Text,
+                historyTabControl.Font,
+                e.Bounds,
+                foreground,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        }
+
+        private void ApplyMusicBeeTheme(DataGridView grid)
+        {
+            Color background = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+            Color foreground = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
+            Color alternateBackground = GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+            Color headerBackground = GetMusicBeeColor(Plugin.SkinElement.SkinInputPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBackground);
+            Color headerForeground = GetMusicBeeColor(Plugin.SkinElement.SkinInputPanelLabel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentForeground);
+            Color selectionBackground = GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentBackground);
+            Color selectionForeground = GetMusicBeeColor(Plugin.SkinElement.SkinInputControl, Plugin.ElementState.ElementStateModified, Plugin.ElementComponent.ComponentForeground);
+
+            grid.EnableHeadersVisualStyles = false;
+            grid.BackgroundColor = background;
+            grid.DefaultCellStyle.BackColor = background;
+            grid.DefaultCellStyle.ForeColor = foreground;
+            grid.DefaultCellStyle.SelectionBackColor = selectionBackground;
+            grid.DefaultCellStyle.SelectionForeColor = selectionForeground;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = alternateBackground;
+            grid.AlternatingRowsDefaultCellStyle.ForeColor = foreground;
+            grid.AlternatingRowsDefaultCellStyle.SelectionBackColor = selectionBackground;
+            grid.AlternatingRowsDefaultCellStyle.SelectionForeColor = selectionForeground;
+            grid.ColumnHeadersDefaultCellStyle.BackColor = headerBackground;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = headerForeground;
+            grid.GridColor = GetMusicBeeColor(Plugin.SkinElement.SkinSubPanel, Plugin.ElementState.ElementStateDefault, Plugin.ElementComponent.ComponentBorder);
+        }
+
+        private Color GetMusicBeeColor(Plugin.SkinElement element, Plugin.ElementState state, Plugin.ElementComponent component)
+        {
+            return Color.FromArgb(_mbApi.Setting_GetSkinElementColour(element, state, component));
+        }
+
+        private sealed class ThemedTabControl : TabControl
+        {
+            private const int WmPaint = 0x000F;
+
+            public Color TabStripBackColor { get; set; } = SystemColors.Control;
+            public bool UseThemedTabStrip { get; set; }
+
+            protected override void WndProc(ref Message m)
+            {
+                base.WndProc(ref m);
+                if (!UseThemedTabStrip || m.Msg != WmPaint || !IsHandleCreated || TabCount == 0)
+                {
+                    return;
+                }
+
+                Rectangle stripBounds = new Rectangle(0, 0, ClientSize.Width, DisplayRectangle.Top);
+                if (stripBounds.Width <= 0 || stripBounds.Height <= 0)
+                {
+                    return;
+                }
+
+                using (Region blankStrip = new Region(stripBounds))
+                using (SolidBrush brush = new SolidBrush(TabStripBackColor))
+                using (Graphics graphics = Graphics.FromHwnd(Handle))
+                {
+                    for (int i = 0; i < TabCount; i++)
+                    {
+                        blankStrip.Exclude(GetTabRect(i));
+                    }
+                    graphics.FillRegion(brush, blankStrip);
+                }
+            }
+        }
+
+        private sealed class ThemedGridScrollBar : Control
+        {
+            private readonly DataGridView _grid;
+            private readonly Color _trackColor;
+            private readonly Color _preferredThumbColor;
+            private int _dragOffset = -1;
+
+            public ThemedGridScrollBar(DataGridView grid, Color trackColor, Color preferredThumbColor)
+            {
+                _grid = grid;
+                _trackColor = trackColor;
+                _preferredThumbColor = preferredThumbColor;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+                _grid.Scroll += GridChanged;
+                _grid.DataBindingComplete += GridDataBindingComplete;
+                _grid.RowsAdded += GridRowsChanged;
+                _grid.RowsRemoved += GridRowsChanged;
+                _grid.SizeChanged += GridChanged;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                e.Graphics.Clear(_trackColor);
+                Rectangle thumb = GetThumbBounds();
+                Color thumbColor = GetContrastingThumbColor(_trackColor, _preferredThumbColor);
+                using (SolidBrush brush = new SolidBrush(thumbColor))
+                using (Pen outline = new Pen(GetBrightness(_trackColor) > 127 ? Color.Black : Color.White))
+                {
+                    e.Graphics.FillRectangle(brush, thumb);
+                    e.Graphics.DrawRectangle(outline, thumb.X, thumb.Y, thumb.Width - 1, thumb.Height - 1);
+                }
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                if (e.Button != MouseButtons.Left || _grid.RowCount == 0)
+                {
+                    return;
+                }
+
+                Rectangle thumb = GetThumbBounds();
+                if (thumb.Contains(e.Location))
+                {
+                    _dragOffset = e.Y - thumb.Y;
+                    Capture = true;
+                }
+                else
+                {
+                    SetFirstDisplayedRow(e.Y - thumb.Height / 2);
+                }
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                if (_dragOffset >= 0 && Capture)
+                {
+                    SetFirstDisplayedRow(e.Y - _dragOffset);
+                }
+            }
+
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                base.OnMouseUp(e);
+                _dragOffset = -1;
+                Capture = false;
+            }
+
+            private Rectangle GetThumbBounds()
+            {
+                int trackHeight = Math.Max(1, ClientSize.Height - 8);
+                int thumbHeight = trackHeight;
+                int thumbTop = 4;
+
+                if (_grid.RowCount > 0 && _grid.DisplayedRowCount(false) > 0)
+                {
+                    int displayedRows = _grid.DisplayedRowCount(false);
+                    thumbHeight = Math.Min(trackHeight, Math.Max(24, trackHeight * displayedRows / _grid.RowCount));
+                    int maxFirstRow = Math.Max(0, _grid.RowCount - displayedRows);
+                    int firstRow = Math.Max(0, _grid.FirstDisplayedScrollingRowIndex);
+                    int maxThumbTop = trackHeight - thumbHeight;
+                    thumbTop += maxFirstRow == 0 ? 0 : maxThumbTop * Math.Min(firstRow, maxFirstRow) / maxFirstRow;
+                }
+
+                return new Rectangle(4, thumbTop, Math.Max(1, ClientSize.Width - 8), thumbHeight);
+            }
+
+            private void SetFirstDisplayedRow(int proposedTop)
+            {
+                if (_grid.RowCount == 0)
+                {
+                    return;
+                }
+
+                int displayedRows = Math.Max(1, _grid.DisplayedRowCount(false));
+                int maxFirstRow = Math.Max(0, _grid.RowCount - displayedRows);
+                Rectangle thumb = GetThumbBounds();
+                int maxThumbTop = Math.Max(0, ClientSize.Height - 8 - thumb.Height);
+                int position = Math.Max(0, Math.Min(maxThumbTop, proposedTop - 4));
+                if (maxFirstRow > 0 && maxThumbTop > 0)
+                {
+                    _grid.FirstDisplayedScrollingRowIndex = position * maxFirstRow / maxThumbTop;
+                }
+                Invalidate();
+            }
+
+            private static Color GetContrastingThumbColor(Color track, Color preferred)
+            {
+                if (Math.Abs(GetBrightness(track) - GetBrightness(preferred)) >= 70)
+                {
+                    return preferred;
+                }
+
+                return GetBrightness(track) >= 128 ? Color.Black : Color.White;
+            }
+
+            private static int GetBrightness(Color color)
+            {
+                return (299 * color.R + 587 * color.G + 114 * color.B) / 1000;
+            }
+
+            private void GridChanged(object sender, EventArgs e)
+            {
+                Invalidate();
+            }
+
+            private void GridDataBindingComplete(object sender, DataGridViewBindingCompleteEventArgs e)
+            {
+                Invalidate();
+            }
+
+            private void GridRowsChanged(object sender, DataGridViewRowsAddedEventArgs e)
+            {
+                Invalidate();
+            }
+
+            private void GridRowsChanged(object sender, DataGridViewRowsRemovedEventArgs e)
+            {
+                Invalidate();
+            }
+        }
+
         private void ConfigureGrid(DataGridView grid)
         {
             grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
@@ -55,8 +359,17 @@ namespace MusicBeePlugin
             grid.RowHeadersVisible = false;
             grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-            grid.AlternatingRowsDefaultCellStyle.BackColor = System.Drawing.Color.FromArgb(250, 250, 250);
-            grid.GridColor = System.Drawing.Color.FromArgb(230, 230, 230);
+            if (GetSettingInt("musicbee_theme", 1) == 1)
+            {
+                grid.Margin = Padding.Empty;
+                grid.ScrollBars = ScrollBars.None;
+                ApplyMusicBeeTheme(grid);
+            }
+            else
+            {
+                grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(250, 250, 250);
+                grid.GridColor = Color.FromArgb(230, 230, 230);
+            }
             grid.CellFormatting += dataGridView_Formatting;
             grid.CellDoubleClick += Grid_CellDoubleClick;
             grid.Columns["URL"].Visible = false;
